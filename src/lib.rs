@@ -3,13 +3,16 @@
 //! FIB.
 //!
 //! Add [`FibServiceProvider`] to your application's providers, then take
-//! `Inject<Fib>` in a handler.
+//! `Inject<Fib>` in a handler. [`FibConfig`] lists the settings.
 
+mod client;
+mod config;
+mod console;
+mod error;
 mod provider;
+mod token;
 
+pub use client::Fib;
+pub use config::{FibConfig, FibEnvironment};
+pub use error::{ApiError, ErrorDetail, FibError};
 pub use provider::FibServiceProvider;
-
-/// The FIB client. [`FibServiceProvider`] registers it, and handlers take it as
-/// `Inject<Fib>`.
-#[non_exhaustive]
-pub struct Fib {}
