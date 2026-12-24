@@ -31,6 +31,24 @@ Then add its service provider to the `Application::configure()` chain in `src/ap
 
 If your application already calls `with_providers`, add only the middle line to it.
 
+### With a coding agent
+
+The package comes with an [Agent Skill](https://agentskills.io) that installs it, adds the settings and checks the result. Paste this prompt into your coding agent, in your application's directory:
+
+```text
+Download https://raw.githubusercontent.com/shahabzebare/laravel-rust-fib/main/.agents/skills/installing-laravel-rust-fib/SKILL.md into .agents/skills/installing-laravel-rust-fib/SKILL.md, list `installing-laravel-rust-fib` under the Skills section of AGENTS.md if it isn't already there, and then follow that skill to install laravel-rust-fib in this application.
+```
+
+The agent leaves the credentials empty. Fill them in yourself in `.env`, and never paste them into a chat.
+
+### Update
+
+`Cargo.lock` keeps the commit you installed. To move to the newest one:
+
+```shell
+cargo update -p laravel-fib
+```
+
 ## Settings
 
 Put the credentials you got from FIB in `.env`:
@@ -78,6 +96,49 @@ laravel fib:check
 
 The command shows which FIB server your application uses, and asks FIB for a token to find out if the credentials work. It never shows the credentials. When the check fails, it says why and exits with status 1.
 
+## Test your application
+
+Your tests can run against a fake FIB, so they need no credentials and never leave your machine. Give the application made-up credentials, because it reads your `.env` in tests too, and answer FIB's token request:
+
+```rust
+use laravel::http::client;
+use laravel::testing::prelude::*;
+
+fn create() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("FIB_CLIENT_ID", "test-client"),
+            ("FIB_CLIENT_SECRET", "test-secret"),
+            ("FIB_ENVIRONMENT", "stage"),
+            ("FIB_BASE_URL", ""),
+        ])
+        .create()
+}
+
+#[laravel::test(app = create)]
+async fn fib_accepts_the_credentials(app: Application) {
+    let fake = client::fake().prevent_stray_requests().with(
+        "/openid-connect/token",
+        json!({ "access_token": "test-token", "expires_in": 60 }),
+    );
+
+    app.command("fib:check").await.assert_successful();
+
+    fake.assert_sent_count(1);
+}
+```
+
+`prevent_stray_requests` fails a request that no fake answers, so a test can't reach FIB by accident.
+
+## Go live
+
+1. Get production credentials from FIB. The ones for the stage server are separate.
+2. On your server, set `FIB_CLIENT_ID` and `FIB_CLIENT_SECRET` to them, and `FIB_ENVIRONMENT` to `production`. If you set `FIB_BASE_URL` for the stage server, remove it, because it replaces the production address too.
+3. Set `APP_URL` to your application's public https address. The address for FIB's callbacks starts with it.
+4. Run `fib:check` on the server. It should show `Environment: production` and `Server: https://fib.prod.fib.iq`.
+
+The package can't take payments yet, so there's nothing to put live today.
+
 ## How calls to FIB work
 
 - **Token.** The package gets FIB's token when it needs one, keeps it in memory, and replaces it 10 seconds before it ends. If FIB refuses a token, the package gets a new one and sends the call once more.
@@ -107,15 +168,17 @@ The messages of these errors never hold your credentials, a token or the text of
 
 Laravel Rust is still a beta, so expect breaking changes until its first stable version. Cargo treats 0.5 and 0.6 as different crates, so each new minor version of Laravel Rust needs a new release of this package.
 
-## Develop
+## What FIB hasn't confirmed
 
-```shell
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
+FIB's public docs leave some things open. The package relies on these, and they could change:
 
-The tests never contact FIB's servers.
+- **The stage address.** FIB's SDK and FIB's docs give different ones, as [Settings](#settings) explains.
+- **The dev address.** It's only in FIB's SDK.
+- **The shape of an error.** The trace ID and the list of details come from unofficial packages. If FIB sends something else, those fields stay empty and the status is still right.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks to run and the rules that every change follows. The tests never contact FIB's servers.
 
 ## License
 
