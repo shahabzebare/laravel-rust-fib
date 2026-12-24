@@ -31,6 +31,24 @@ Then add its service provider to the `Application::configure()` chain in `src/ap
 
 If your application already calls `with_providers`, add only the middle line to it.
 
+### With a coding agent
+
+The package comes with an [Agent Skill](https://agentskills.io) that installs it, adds the settings and checks the result. Paste this prompt into your coding agent, in your application's directory:
+
+```text
+Download https://raw.githubusercontent.com/shahabzebare/laravel-rust-fib/main/.agents/skills/installing-laravel-rust-fib/SKILL.md into .agents/skills/installing-laravel-rust-fib/SKILL.md, list `installing-laravel-rust-fib` under the Skills section of AGENTS.md if it isn't already there, and then follow that skill to install laravel-rust-fib in this application.
+```
+
+The agent leaves the credentials empty. Fill them in yourself in `.env`, and never paste them into a chat.
+
+### Update
+
+`Cargo.lock` keeps the commit you installed. To move to the newest one:
+
+```shell
+cargo update -p laravel-fib
+```
+
 ## Settings
 
 Put the credentials you got from FIB in `.env`:
@@ -181,7 +199,7 @@ After an unknown cancel or refund, check the status before you try again. After 
 
 ## Test your application
 
-Fake FIB with Laravel's own HTTP fake, so your tests never contact FIB. Give the application made-up credentials, or its calls fail before they're sent:
+Fake FIB with Laravel's own HTTP fake, so your tests never contact FIB. Set the `FIB_` variables for the test too, because an application reads your real `.env` in its tests:
 
 ```rust
 use laravel::http::client;
@@ -189,7 +207,12 @@ use laravel::testing::prelude::*;
 
 fn with_fib() -> Application {
     app::testing::configure()
-        .with_envs([("FIB_CLIENT_ID", "test"), ("FIB_CLIENT_SECRET", "test")])
+        .with_envs([
+            ("FIB_CLIENT_ID", "test"),
+            ("FIB_CLIENT_SECRET", "test"),
+            ("FIB_ENVIRONMENT", "stage"),
+            ("FIB_BASE_URL", ""),
+        ])
         .create()
 }
 
@@ -214,7 +237,16 @@ async fn a_customer_can_pay(app: Application) {
 }
 ```
 
-Keep `http` until the test ends, because dropping it ends the fake.
+`prevent_stray_requests` fails a request that no fake answers, so a test can't reach FIB by accident. Keep `http` until the test ends, because dropping it ends the fake.
+
+## Go live
+
+1. Get production credentials from FIB. The ones for the stage server are separate.
+2. On your server, set `FIB_CLIENT_ID` and `FIB_CLIENT_SECRET` to them, and `FIB_ENVIRONMENT` to `production`. If you set `FIB_BASE_URL` for the stage server, remove it, because it replaces the production address too.
+3. Set `APP_URL` to your application's public https address. The address for FIB's callbacks starts with it.
+4. Run `fib:check` on the server. It should show `Environment: production` and `Server: https://fib.prod.fib.iq`.
+
+The package doesn't receive FIB's callbacks yet, so for now your application has to check each payment itself.
 
 ## How calls to FIB work
 
@@ -238,12 +270,6 @@ Every error is a `FibError`:
 
 The messages of these errors never hold your credentials, a token or the text of FIB's answer, so they're safe to log. `details()` holds FIB's own text, which could name a customer, so don't log it. Give FIB's support the `trace_id()` when you ask about a request.
 
-## What FIB hasn't confirmed
-
-- **Limits.** FIB doesn't publish its limits for the amount, `expires_in`, `refundable_for` and `extra_data`.
-- **Refunds and categories.** FIB's own SDK has the refund call, but its public docs don't. The categories come only from unofficial packages.
-- **Amounts.** FIB's docs send the amount as text and its SDK sends a number. The package sends a number, and reads both.
-
 ## Versions
 
 | This package | Laravel Rust |
@@ -252,15 +278,20 @@ The messages of these errors never hold your credentials, a token or the text of
 
 Laravel Rust is still a beta, so expect breaking changes until its first stable version. Cargo treats 0.5 and 0.6 as different crates, so each new minor version of Laravel Rust needs a new release of this package.
 
-## Develop
+## What FIB hasn't confirmed
 
-```shell
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
+FIB's public docs leave some things open. The package relies on these, and they could change:
 
-The tests never contact FIB's servers.
+- **The stage address.** FIB's SDK and FIB's docs give different ones, as [Settings](#settings) explains.
+- **The dev address.** It's only in FIB's SDK.
+- **The shape of an error.** The trace ID and the list of details come from unofficial packages. If FIB sends something else, those fields stay empty and the status is still right.
+- **Limits.** FIB doesn't publish its limits for the amount, `expires_in`, `refundable_for` and `extra_data`.
+- **Refunds and categories.** FIB's own SDK has the refund call, but its public docs don't. The categories come only from unofficial packages.
+- **Amounts.** FIB's docs send the amount as text and its SDK sends a number. The package sends a number, and reads both.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks to run and the rules that every change follows. The tests never contact FIB's servers.
 
 ## License
 

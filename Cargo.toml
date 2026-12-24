@@ -9,7 +9,7 @@ license = "MIT"
 readme = "README.md"
 keywords = ["laravel", "fib", "payments", "iraq"]
 categories = ["api-bindings", "web-programming"]
-include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE.md"]
+include = ["src/**", ".agents/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE.md"]
 # Remove this line for the first release.
 publish = false
 
