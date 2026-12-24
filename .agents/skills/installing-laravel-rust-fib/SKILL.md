@@ -67,7 +67,9 @@ Then make sure that Git ignores `.env`. This must print `.env`:
 git check-ignore .env
 ```
 
-Those two are the only settings an application needs. The others have defaults, and the README's Settings section lists them. Add one only when the developer needs it.
+Those two are the only settings that payments need. The others have defaults, and the README's Settings section lists them. Add one only when the developer needs it.
+
+If the developer wants visitors to log in with FIB, add empty entries for `FIB_SSO_CLIENT_ID` and `FIB_SSO_CLIENT_SECRET` in the same way. FIB gives separate credentials for that, and the developer types them in too. `fib:check` doesn't check them.
 
 ## 5. Check the installation
 

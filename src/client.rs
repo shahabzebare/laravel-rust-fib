@@ -36,9 +36,9 @@ pub struct Fib {
 /// Whether a call may be sent again when it fails.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// The call changes nothing at FIB: a status check or a request for a token.
+    /// The call changes nothing at FIB: a status check, or a request for a token or a login's details.
     Read,
-    /// The call changes something: a create, cancel, refund or authorize.
+    /// The call changes something: a create, cancel, refund or authorize, or the start of a login.
     Write,
 }
 
@@ -103,6 +103,16 @@ impl Fib {
                 reason: "it timed out",
                 result_unknown: false,
             }))
+    }
+
+    /// Sends a call of Login with FIB and returns FIB's 2xx answer. These calls have credentials of
+    /// their own and no token.
+    pub(crate) async fn send_for_login(&self, call: Call<'_>) -> Result<Response, FibError> {
+        let (id, secret) = self.config.login_credentials()?;
+        // The address can hold the login's code, which gives access to the customer's details...
+        let request = self.request(&call).basic_auth(id, secret).redact_url();
+
+        transmit(request, &call, MAX_TRIES).await.0
     }
 
     async fn send_with_token(&self, request: PendingRequest, call: &Call<'_>) -> Result<Response, FibError> {

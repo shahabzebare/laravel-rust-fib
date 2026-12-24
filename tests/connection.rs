@@ -199,12 +199,16 @@ async fn an_application_can_change_the_settings_in_code() {
     assert_eq!(app.config().section::<FibConfig>().server(), "https://fib.prod.fib.iq");
 }
 
-#[laravel::test(app = create)]
-async fn the_settings_hide_the_secret_in_debug_output(app: Application) {
+#[laravel::test]
+async fn the_settings_hide_the_secrets_in_debug_output() {
+    let app = with_credentials()
+        .with_envs([
+            ("FIB_SSO_CLIENT_ID", "sso-shop"),
+            ("FIB_SSO_CLIENT_SECRET", "sso-s3cret"),
+        ])
+        .create();
     let shown = format!("{:?}", app.config().section::<FibConfig>());
 
-    assert!(
-        shown.contains("[hidden]") && !shown.contains(SECRET) && !shown.contains("shop"),
-        "{shown}"
-    );
+    assert_eq!(shown.matches("[hidden]").count(), 4, "{shown}");
+    assert!(!shown.contains("s3cret") && !shown.contains("shop"), "{shown}");
 }

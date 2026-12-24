@@ -4,7 +4,11 @@ This file lists every notable change to this package. The format follows [Keep a
 
 ## [Unreleased]
 
-### Added
+### Added for 0.2
+
+- Login with FIB: `start_login` and `check_login`, with their own `FIB_SSO_CLIENT_ID` and `FIB_SSO_CLIENT_SECRET`. The login's code stays in the visitor's session, and a `Person` hides the details in debug output and can't be turned into JSON.
+
+### Added for 0.1
 
 - A package that a Laravel Rust application can install with `FibServiceProvider` and reach with `Inject<Fib>`.
 - Settings from the environment or from `with_config`, checked when the application starts.
