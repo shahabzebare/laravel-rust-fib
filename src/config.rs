@@ -68,6 +68,10 @@ impl FibConfig {
         }
     }
 
+    pub(crate) fn has_valid_callback_path(&self) -> bool {
+        is_plain_path(&self.callback_path)
+    }
+
     /// Reports every setting with a wrong value. Missing credentials aren't an error here, because
     /// developers run commands before they have any.
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -77,7 +81,7 @@ impl FibConfig {
         {
             problems.push(format!("`FIB_BASE_URL` {problem}"));
         }
-        if !is_plain_path(&self.callback_path) {
+        if !self.has_valid_callback_path() {
             problems.push(format!(
                 "`FIB_CALLBACK_PATH` is `{}`: use a plain path that starts with a slash, such as `/fib/callback`",
                 self.callback_path

@@ -3,13 +3,12 @@
 A package that connects [Laravel Rust](https://laravel.com/rust/docs) applications to the First Iraqi Bank (FIB) API. It's unofficial: FIB didn't make it and doesn't endorse it.
 
 > [!WARNING]
-> This package is under construction. It can create, check, cancel and refund payments, but it doesn't receive FIB's callbacks yet, and there's no release.
+> This package has no release yet, and it hasn't been tried with a real payment on FIB's stage server.
 
 ## Planned
 
 | Version | What it adds |
 | --- | --- |
-| 0.1 | Receive FIB's callbacks, and tell your application when a payment changes |
 | 0.2 | Login with FIB |
 | 0.3 | Payouts, marked experimental |
 
@@ -65,10 +64,10 @@ These are all the settings:
 | `FIB_CLIENT_ID`, `FIB_CLIENT_SECRET` | none | Your payment credentials from FIB |
 | `FIB_ENVIRONMENT` | `stage` | `dev`, `stage` or `production` |
 | `FIB_BASE_URL` | none | Replaces the server address. It must use https, except on localhost |
-| `FIB_CALLBACK_PATH` | `/fib/callback` | Where your application will receive FIB's callbacks |
+| `FIB_CALLBACK_PATH` | `/fib/callback` | Where your application receives FIB's callbacks |
 | `FIB_CALLBACK_URL` | `APP_URL` and the path | The full public address of that path, such as a tunnel's while you develop |
 
-The package sends the callback address to FIB with each payment. It comes from your settings and never from a request, so a visitor can't redirect FIB's callbacks. The route that receives them isn't built yet, so for now FIB gets a `404` there.
+The package sends the callback address to FIB with each payment. It comes from your settings and never from a request, so a visitor can't redirect FIB's callbacks.
 
 Your application starts without credentials, and the first call to FIB then returns an error that names the missing variable. A wrong value, such as an unknown environment, stops the application at startup.
 
@@ -144,6 +143,72 @@ pub async fn store(fib: Inject<Fib>) -> laravel::Result<View> {
 
 FIB has limits of its own, such as for the shortest `expires_in`. The package doesn't guess them: FIB refuses the payment, and you get its answer as `FibError::Api`.
 
+## Handle `PaymentUpdated`
+
+FIB calls your application when a payment changes. The service provider adds the route for that, `POST /fib/callback`. FIB doesn't sign its callbacks, so anyone could send a fake one. That's why the package takes only the payment's ID from a callback, asks FIB for the status, and then sends the `PaymentUpdated` event with FIB's answer.
+
+Listen for the event to mark the order as paid:
+
+```rust
+// src/listeners/mark_order_paid.rs
+use laravel::event::{Event, listener};
+use laravel::model::update;
+use laravel_fib::{PaymentStatus, PaymentUpdated};
+
+use crate::models::Order;
+
+#[listener]
+pub async fn mark_order_paid(event: Event<PaymentUpdated>) -> laravel::Result<()> {
+    let payment = &event.payment;
+    if payment.status != PaymentStatus::Paid {
+        return Ok(());
+    }
+
+    let order = Order::query()
+        .filter(Order::payment_id.eq(&payment.id))
+        .first_or_fail()
+        .await?;
+    if payment.amount != order.total {
+        return Err(laravel::Error::msg(format!(
+            "order {} costs {} IQD, but its payment is for {} IQD",
+            order.id, order.total, payment.amount
+        )));
+    }
+
+    // Only one event can change the order from pending to paid.
+    let pending = Order::query()
+        .filter(Order::id.eq(order.id))
+        .filter(Order::status.eq("pending"));
+    let changed = update!(pending { status: "paid" }).await?;
+    if changed == 0 {
+        return Ok(());
+    }
+
+    // Send the receipt, prepare the delivery, and so on.
+
+    Ok(())
+}
+```
+
+Laravel finds the listener by itself, as long as `src/lib.rs` declares the `listeners` module and that declares this file. `laravel event:list` shows it.
+
+> [!IMPORTANT]
+> The event can come more than once for the same payment, also with the same status, and two can come at the same time. In your listener, find the order by the payment ID you saved, check the amount, and do nothing if the order already has that status. An older status can arrive after a newer one, so don't move a paid order back to pending when an event says `PaymentStatus::Unpaid`.
+
+`event.payment` holds the same fields as the answer of `check_payment`, described in the next section.
+
+The route answers FIB with one of these:
+
+| Status | When |
+| --- | --- |
+| `202` | FIB confirmed the status, and every listener succeeded |
+| `400` | The body isn't JSON or has no valid payment ID |
+| `404` | FIB doesn't know the payment |
+| `503` | The check with FIB failed in any other way, or the whole callback took more than 60 seconds |
+| `500` | A listener returned an error, whatever status that error has |
+
+FIB can send the callback again after any answer but `202`. Laravel reports the error behind a `503` or a `500`, so you find it in your log. Move slow work, such as sending an email, to a [queued listener](https://laravel.com/rust/docs/events#queued-listeners), so FIB gets its answer quickly. The queue doesn't store the payer's name and IBAN, so `paid_by` is always `None` there.
+
 ## Check a payment
 
 ```rust
@@ -197,6 +262,49 @@ if let Err(error) = fib.refund_payment(&order.payment_id).await {
 
 After an unknown cancel or refund, check the status before you try again. After an unknown create, you can create a new payment, because the customer never saw the first one.
 
+## When a callback doesn't come
+
+A callback can come late or never. `sync_payment` asks FIB for the status and sends the same `PaymentUpdated` event as a callback, so your listener does the rest:
+
+```rust
+let payment = fib.sync_payment(&order.payment_id).await?;
+```
+
+It returns the payment too, or the error of the check or of the listener that failed. Call it from the page where the customer waits, or from a [scheduled task](https://laravel.com/rust/docs/scheduling) that goes through the unpaid orders:
+
+```rust
+// src/console/mod.rs
+use laravel::container::Inject;
+use laravel::schedule::{self, Schedule};
+use laravel_fib::Fib;
+
+use crate::models::Order;
+
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule) {
+    schedule
+        .call(sync_pending_orders)
+        .name("sync-pending-orders")
+        .every_minute()
+        .without_overlapping();
+}
+
+pub async fn sync_pending_orders(fib: Inject<Fib>) -> laravel::Result<()> {
+    let orders = Order::query().filter(Order::status.eq("pending")).get().await?;
+    for order in orders {
+        if let Err(error) = fib.sync_payment(&order.payment_id).await {
+            laravel::report(error);
+        }
+    }
+
+    Ok(())
+}
+```
+
+Stop asking once the payment is paid or declined. If you only want to know the status, without an event, use `check_payment`.
+
+Inside a database transaction, Laravel runs the listeners after the commit. `sync_payment` then can't return a listener's error, so call it outside one.
+
 ## Test your application
 
 Fake FIB with Laravel's own HTTP fake, so your tests never contact FIB. Set the `FIB_` variables for the test too, because an application reads your real `.env` in its tests:
@@ -239,14 +347,35 @@ async fn a_customer_can_pay(app: Application) {
 
 `prevent_stray_requests` fails a request that no fake answers, so a test can't reach FIB by accident. Keep `http` until the test ends, because dropping it ends the fake.
 
+With that fake in place, send your application a callback as FIB would, and check what your listener did:
+
+```rust
+app.post("/fib/callback")
+    .json(json!({ "id": "payment-1", "status": "PAID" }))
+    .await
+    .assert_status(202);
+app.assert_database_has("orders", json!({ "payment_id": "payment-1", "status": "paid" }))
+    .await;
+```
+
+To check only that the event was sent, call `let events = laravel::event::fake();` first, and `events.assert_dispatched::<PaymentUpdated>()` afterwards. Your listeners don't run while `events` exists.
+
+## Develop with a tunnel
+
+FIB can't reach your own computer, so use a tunnel, such as ngrok or Cloudflare Tunnel, that gives it a public address. Put that address and the callback path in `.env`:
+
+```ini
+FIB_CALLBACK_URL=https://your-tunnel.example/fib/callback
+```
+
+FIB gets the address when you create a payment, so a payment from before the change keeps the old one. Keep `APP_ENV=local` while you use a tunnel: in any other environment, Laravel can refuse the tunnel's host with a `400`. Without a tunnel, use `sync_payment` to get the event.
+
 ## Go live
 
 1. Get production credentials from FIB. The ones for the stage server are separate.
-2. On your server, set `FIB_CLIENT_ID` and `FIB_CLIENT_SECRET` to them, and `FIB_ENVIRONMENT` to `production`. If you set `FIB_BASE_URL` for the stage server, remove it, because it replaces the production address too.
-3. Set `APP_URL` to your application's public https address. The address for FIB's callbacks starts with it.
+2. On your server, set `FIB_CLIENT_ID` and `FIB_CLIENT_SECRET` to them, and `FIB_ENVIRONMENT` to `production`. Remove `FIB_BASE_URL` and `FIB_CALLBACK_URL` if you set them while developing, because they replace the production addresses too.
+3. Set `APP_URL` to your application's public https address. The address for FIB's callbacks starts with it. In production, Laravel answers `400` to a request for any other host, except a subdomain of this one. If `FIB_CALLBACK_URL` has another host, [trust that host](https://laravel.com/rust/docs/middleware#trusting-hosts) too.
 4. Run `fib:check` on the server. It should show `Environment: production` and `Server: https://fib.prod.fib.iq`.
-
-The package doesn't receive FIB's callbacks yet, so for now your application has to check each payment itself.
 
 ## How calls to FIB work
 
@@ -288,6 +417,7 @@ FIB's public docs leave some things open. The package relies on these, and they 
 - **Limits.** FIB doesn't publish its limits for the amount, `expires_in`, `refundable_for` and `extra_data`.
 - **Refunds and categories.** FIB's own SDK has the refund call, but its public docs don't. The categories come only from unofficial packages.
 - **Amounts.** FIB's docs send the amount as text and its SDK sends a number. The package sends a number, and reads both.
+- **Callbacks.** FIB's docs don't say which answer it expects or how often it tries again. Unofficial packages say that it expects `202` and tries up to 5 times.
 
 ## Contributing
 

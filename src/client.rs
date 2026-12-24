@@ -17,7 +17,7 @@ const MAX_TRIES: u32 = 3;
 /// How many seconds one of those tries waits for its answer.
 const TRY_TIMEOUT: i64 = 10;
 /// How many seconds a call may take, with all its tries.
-const CALL_TIMEOUT: i64 = 30;
+pub(crate) const CALL_TIMEOUT: i64 = 30;
 
 /// The FIB client. [`FibServiceProvider`](crate::FibServiceProvider) registers it, and handlers
 /// take it as `Inject<Fib>`.
