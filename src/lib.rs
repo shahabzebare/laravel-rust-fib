@@ -3,16 +3,19 @@
 //! FIB.
 //!
 //! Add [`FibServiceProvider`] to your application's providers, then take
-//! `Inject<Fib>` in a handler. [`FibConfig`] lists the settings.
+//! `Inject<Fib>` in a handler to create, check, cancel and refund payments.
+//! [`FibConfig`] lists the settings.
 
 mod client;
 mod config;
 mod console;
 mod error;
+mod payment;
 mod provider;
 mod token;
 
 pub use client::Fib;
 pub use config::{FibConfig, FibEnvironment};
 pub use error::{ApiError, ErrorDetail, FibError};
+pub use payment::{CreatedPayment, DecliningReason, NewPayment, Payer, Payment, PaymentCategory, PaymentStatus};
 pub use provider::FibServiceProvider;

@@ -19,7 +19,7 @@ impl ServiceProvider for FibServiceProvider {
             let http = app.resolve::<Client>().await?;
             let config = app.config().section::<FibConfig>();
 
-            Ok(Fib::new(config.clone(), &http))
+            Ok(Fib::new(config.clone(), &app.config().app.url, &http))
         });
     }
 
