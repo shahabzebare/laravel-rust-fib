@@ -12,4 +12,6 @@ This file lists every notable change to this package. The format follows [Keep a
 - The package's own errors, which keep credentials and personal data out of logs.
 - The `fib:check` command, which shows the FIB server and checks the credentials.
 - Payments: `create_payment`, `check_payment`, `cancel_payment` and `refund_payment`. Only status checks are repeated, and `FibError::is_result_unknown` says when FIB may have acted on a call that failed.
+- The callback route, which checks each callback with FIB and sends the `PaymentUpdated` event with FIB's answer.
+- `sync_payment`, which checks a payment and sends the same event, for when a callback comes late or never.
 - The `installing-laravel-rust-fib` skill, which a coding agent follows to install the package in an application.

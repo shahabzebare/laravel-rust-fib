@@ -15,6 +15,8 @@ use crate::{Fib, FibError};
 const CURRENCY: &str = "IQD";
 /// How many characters a payment's description may have.
 const MAX_DESCRIPTION: usize = 50;
+/// Names the status check in errors.
+pub(crate) const STATUS_OPERATION: &str = "payment status";
 
 /// A payment to create. Only the amount is required, and FIB never receives a field without a value.
 ///
@@ -196,7 +198,7 @@ pub struct CreatedPayment {
 /// What FIB says about a payment. A date is `None` when FIB didn't send one that can be read.
 ///
 /// Its debug output hides the payer, and serializing it leaves the payer out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Payment {
     /// FIB's ID for the payment.
@@ -388,13 +390,11 @@ impl Fib {
             currency: String,
         }
 
-        const OPERATION: &str = "payment status";
-
         let path = "/protected/v1/payments/{id}/status";
         let response = self
-            .send_for_payment(id, OPERATION, Kind::Read, Method::GET, path)
+            .send_for_payment(id, STATUS_OPERATION, Kind::Read, Method::GET, path)
             .await?;
-        let invalid_answer = || FibError::invalid_answer(&response, OPERATION, Kind::Read);
+        let invalid_answer = || FibError::invalid_answer(&response, STATUS_OPERATION, Kind::Read);
         let answer: Answer = response.json().map_err(|_| invalid_answer())?;
 
         // Applications compare the amount with the order's, so an answer without one in dinars is an
@@ -479,7 +479,7 @@ fn invalid(field: &'static str, problem: impl Into<String>) -> FibError {
 }
 
 /// Whether this can be the ID of a payment. Every ID is checked before it goes into an address.
-fn is_id(id: &str) -> bool {
+pub(crate) fn is_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
         && id
             .bytes()
