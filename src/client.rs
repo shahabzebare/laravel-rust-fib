@@ -8,6 +8,7 @@ use laravel::task;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 
+use crate::payment::{invalid, is_id};
 use crate::token::{Token, TokenStore};
 use crate::{FibConfig, FibError};
 
@@ -103,6 +104,16 @@ impl Fib {
                 reason: "it timed out",
                 result_unknown: false,
             }))
+    }
+
+    /// Sends a call without a body, whose parameters are IDs. It checks them before they go into the
+    /// address. `name` is what they are, for the error.
+    pub(crate) async fn send_with_id(&self, name: &'static str, call: Call<'_>) -> Result<Response, FibError> {
+        if !call.parameters.iter().all(|(_, id)| is_id(id)) {
+            return Err(invalid(name, "must be 1 to 128 letters, digits, `-` or `_`"));
+        }
+
+        self.send(call, None::<()>).await
     }
 
     /// Sends a call of Login with FIB and returns FIB's 2xx answer. These calls have credentials of

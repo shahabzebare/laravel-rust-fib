@@ -1,7 +1,6 @@
 use std::fmt;
 
 use laravel::http::Method;
-use laravel::http::client::Response;
 use laravel::time::{ExactDuration, Timestamp};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,6 +16,8 @@ const CURRENCY: &str = "IQD";
 const MAX_DESCRIPTION: usize = 50;
 /// Names the status check in errors.
 pub(crate) const STATUS_OPERATION: &str = "payment status";
+/// Names a payment's ID in errors.
+const ID: &str = "payment ID";
 
 /// A payment to create. Only the amount is required, and FIB never receives a field without a value.
 ///
@@ -390,10 +391,14 @@ impl Fib {
             currency: String,
         }
 
-        let path = "/protected/v1/payments/{id}/status";
-        let response = self
-            .send_for_payment(id, STATUS_OPERATION, Kind::Read, Method::GET, path)
-            .await?;
+        let call = Call {
+            operation: STATUS_OPERATION,
+            kind: Kind::Read,
+            method: Method::GET,
+            path: "/protected/v1/payments/{id}/status",
+            parameters: &[("id", id)],
+        };
+        let response = self.send_with_id(ID, call).await?;
         let invalid_answer = || FibError::invalid_answer(&response, STATUS_OPERATION, Kind::Read);
         let answer: Answer = response.json().map_err(|_| invalid_answer())?;
 
@@ -423,11 +428,15 @@ impl Fib {
     /// [`is_result_unknown`](FibError::is_result_unknown) is true, check the status before you cancel
     /// again.
     pub async fn cancel_payment(&self, id: &str) -> Result<(), FibError> {
-        let path = "/protected/v1/payments/{id}/cancel";
+        let call = Call {
+            operation: "cancel payment",
+            kind: Kind::Write,
+            method: Method::POST,
+            path: "/protected/v1/payments/{id}/cancel",
+            parameters: &[("id", id)],
+        };
 
-        self.send_for_payment(id, "cancel payment", Kind::Write, Method::POST, path)
-            .await
-            .map(drop)
+        self.send_with_id(ID, call).await.map(drop)
     }
 
     /// Asks FIB to refund the full amount of a payment. Success means that FIB accepted the request,
@@ -440,45 +449,26 @@ impl Fib {
     /// [`is_result_unknown`](FibError::is_result_unknown) is true, check the status before you refund
     /// again.
     pub async fn refund_payment(&self, id: &str) -> Result<(), FibError> {
-        let path = "/protected/v1/payments/{id}/refund";
-
-        self.send_for_payment(id, "refund payment", Kind::Write, Method::POST, path)
-            .await
-            .map(drop)
-    }
-
-    /// Sends a call without a body, whose path holds the ID of a payment.
-    async fn send_for_payment(
-        &self,
-        id: &str,
-        operation: &'static str,
-        kind: Kind,
-        method: Method,
-        path: &str,
-    ) -> Result<Response, FibError> {
-        if !is_id(id) {
-            return Err(invalid("payment ID", "must be 1 to 128 letters, digits, `-` or `_`"));
-        }
         let call = Call {
-            operation,
-            kind,
-            method,
-            path,
+            operation: "refund payment",
+            kind: Kind::Write,
+            method: Method::POST,
+            path: "/protected/v1/payments/{id}/refund",
             parameters: &[("id", id)],
         };
 
-        self.send(call, None::<()>).await
+        self.send_with_id(ID, call).await.map(drop)
     }
 }
 
-fn invalid(field: &'static str, problem: impl Into<String>) -> FibError {
+pub(crate) fn invalid(field: &'static str, problem: impl Into<String>) -> FibError {
     FibError::InvalidInput {
         field,
         problem: problem.into(),
     }
 }
 
-/// Whether this can be the ID of a payment or the code of a login. Each of them is checked before it
+/// Whether this can be the ID of a payment or a payout, or the code of a login. Each of them is checked before it
 /// goes into an address.
 pub(crate) fn is_id(id: &str) -> bool {
     (1..=128).contains(&id.len())

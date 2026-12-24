@@ -4,6 +4,10 @@ This file lists every notable change to this package. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added for 0.3
+
+- Payouts, marked experimental because FIB hasn't confirmed the calls: `create_payout`, `authorize_payout` and `check_payout`. Amounts are a `laravel::numeric::Decimal`, the IBAN is checked before anything is sent, and creating and authorizing are sent only once.
+
 ### Added for 0.2
 
 - Login with FIB: `start_login` and `check_login`, with their own `FIB_SSO_CLIENT_ID` and `FIB_SSO_CLIENT_SECRET`. The login's code stays in the visitor's session, and a `Person` hides the details in debug output and can't be turned into JSON.
