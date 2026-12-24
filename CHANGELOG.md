@@ -1,0 +1,9 @@
+# Changelog
+
+This file lists every notable change to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- An empty package that a Laravel Rust application can install with `FibServiceProvider` and reach with `Inject<Fib>`.

@@ -1,0 +1,21 @@
+[package]
+name = "laravel-fib"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Connects Laravel Rust applications to the First Iraqi Bank (FIB) API. Unofficial."
+repository = "https://github.com/shahabzebare/laravel-rust-fib"
+license = "MIT"
+readme = "README.md"
+keywords = ["laravel", "fib", "payments", "iraq"]
+categories = ["api-bindings", "web-programming"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE.md"]
+# Remove this line for the first release.
+publish = false
+
+[dependencies]
+laravel-rust = { version = "0.5", default-features = false }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
