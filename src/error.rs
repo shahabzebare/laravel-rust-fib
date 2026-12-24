@@ -73,8 +73,8 @@ pub enum FibError {
 
 impl FibError {
     /// Whether FIB may or may not have done what the call asked, because it didn't answer or failed
-    /// halfway. After a cancel or a refund, check the status before you send it again. After a create, a
-    /// new payment is safe, because the customer never saw the first one.
+    /// halfway. After a cancel or a refund, check the status before you send it again. After a create
+    /// or the start of a login, a new one is safe, because the customer never saw the first one.
     #[must_use]
     pub fn is_result_unknown(&self) -> bool {
         match self {

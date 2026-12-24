@@ -40,14 +40,15 @@ The README's sections come in this order. Add the ones that are missing when the
 8. Cancel and refund
 9. When the result is unknown
 10. When a callback doesn't come
-11. Test your application
-12. Develop with a tunnel
-13. Go live
-14. How calls to FIB work
-15. Errors
-16. Versions
-17. What FIB hasn't confirmed
-18. Contributing and license
+11. Log in with FIB
+12. Test your application
+13. Develop with a tunnel
+14. Go live
+15. How calls to FIB work
+16. Errors
+17. Versions
+18. What FIB hasn't confirmed
+19. Contributing and license
 
 Run every command and example before you add it.
 

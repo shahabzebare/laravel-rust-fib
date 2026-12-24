@@ -3,13 +3,12 @@
 A package that connects [Laravel Rust](https://laravel.com/rust/docs) applications to the First Iraqi Bank (FIB) API. It's unofficial: FIB didn't make it and doesn't endorse it.
 
 > [!WARNING]
-> This package has no release yet, and it hasn't been tried with a real payment on FIB's stage server.
+> This package has no release yet, and it hasn't been tried with a real payment or login on FIB's stage server.
 
 ## Planned
 
 | Version | What it adds |
 | --- | --- |
-| 0.2 | Login with FIB |
 | 0.3 | Payouts, marked experimental |
 
 ## Install
@@ -62,6 +61,7 @@ These are all the settings:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FIB_CLIENT_ID`, `FIB_CLIENT_SECRET` | none | Your payment credentials from FIB |
+| `FIB_SSO_CLIENT_ID`, `FIB_SSO_CLIENT_SECRET` | none | Your separate credentials for [Log in with FIB](#log-in-with-fib), if you use it |
 | `FIB_ENVIRONMENT` | `stage` | `dev`, `stage` or `production` |
 | `FIB_BASE_URL` | none | Replaces the server address. It must use https, except on localhost |
 | `FIB_CALLBACK_PATH` | `/fib/callback` | Where your application receives FIB's callbacks |
@@ -305,6 +305,97 @@ Stop asking once the payment is paid or declined. If you only want to know the s
 
 Inside a database transaction, Laravel runs the listeners after the commit. `sync_payment` then can't return a listener's error, so call it outside one.
 
+## Log in with FIB
+
+Your visitors can log in with their FIB app instead of a password. You show a QR code or a link, they confirm in the app, and you get their details from FIB.
+
+FIB gives you separate credentials for this. Put them in `.env`:
+
+```ini
+FIB_SSO_CLIENT_ID=your-login-client-id
+FIB_SSO_CLIENT_SECRET=your-login-client-secret
+```
+
+`start_login` starts a login and returns what to show. `check_login` returns the person who confirmed it:
+
+```rust
+// src/http/handlers/fib_login.rs
+use laravel::auth::Auth;
+use laravel::model::create;
+use laravel::prelude::*;
+use laravel::view::View;
+use laravel_fib::{Fib, LoginCheck};
+
+use crate::models::User;
+
+pub async fn store(fib: Inject<Fib>, session: Session) -> laravel::Result<View> {
+    let login = fib.start_login(&session).await?;
+
+    Ok(view("fib-login", data! { login }))
+}
+
+pub async fn check(fib: Inject<Fib>, session: Session, auth: Auth<User>) -> laravel::Result<StatusCode> {
+    let person = match fib.check_login(&session).await? {
+        LoginCheck::Confirmed(person) => person,
+        LoginCheck::NotConfirmed => return Ok(StatusCode::ACCEPTED),
+        LoginCheck::NoLogin => return Ok(StatusCode::GONE),
+    };
+
+    let name = person.name.unwrap_or_default();
+    let user = User::first_or_create(User::iban.eq(&person.iban), create!(User { name, .. })).await?;
+    auth.login(&user).await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+```
+
+```rust
+// src/routes/web.rs
+route.post("/login/fib", fib_login::store);
+route.get("/login/fib/check", fib_login::check);
+```
+
+The page asks your application every few seconds if the visitor has confirmed:
+
+```html
+<!-- resources/views/fib-login.html -->
+
+<img src="{{ login.qr_code }}" alt="Scan this code with the FIB app">
+<a href="{{ login.personal_app_link }}">Open the FIB app</a>
+
+<script>
+async function check() {
+    const status = await fetch('/login/fib/check').then((response) => response.status, () => 0)
+
+    if (status === 204) {
+        location = '/dashboard'
+    } else if (status === 410) {
+        location = '/login'
+    } else {
+        setTimeout(check, 3000)
+    }
+}
+
+setTimeout(check, 3000)
+</script>
+```
+
+| Answer of `check_login` | Meaning |
+| --- | --- |
+| `LoginCheck::Confirmed` | The person confirmed, and it holds their details. You get them once, and the login then leaves the session |
+| `LoginCheck::NotConfirmed` | Not confirmed yet, so ask again in a few seconds |
+| `LoginCheck::NoLogin` | Nothing to wait for: the visitor's session has no login, it already gave its details, or it expired. Start a new one |
+| An error | The call failed, as described in [Errors](#errors) |
+
+Whoever has a login's code can get the person's details from FIB. That's why the package keeps the code in the visitor's session, never returns it, and never reads it from a request. Both methods take the visitor's `Session`, which every route in `src/routes/web.rs` has. Choose a [session driver](https://laravel.com/rust/docs/session#configuration) that stores sessions on your server, such as `database`, and not `cookie`. A session holds one login at a time, so a new one replaces the one before it.
+
+`Person` has the `name`, `iban`, `date_of_birth`, `phone_number` and `gender`. All of them are text, as FIB sent it, and all but the `iban` are an `Option`, because FIB could leave them out. FIB sends no ID for a customer, so the example finds the user by IBAN. Its `users` table needs an `iban` column with a unique index, and must allow a user without an email address or a password. Because all of this is personal data, debug output hides it, and a `Person` can't be turned into JSON.
+
+The call that starts a login is sent only once. When `is_result_unknown()` is true for its error, starting a new one is safe. `fib:check` doesn't try these credentials, because the only way to do that is to start a real login.
+
+> [!NOTE]
+> This is the login in FIB's own Node SDK. FIB's website describes a different one, based on OpenID Connect, which this package doesn't support.
+
 ## Test your application
 
 Fake FIB with Laravel's own HTTP fake, so your tests never contact FIB. Set the `FIB_` variables for the test too, because an application reads your real `.env` in its tests:
@@ -360,6 +451,35 @@ app.assert_database_has("orders", json!({ "payment_id": "payment-1", "status": "
 
 To check only that the event was sent, call `let events = laravel::event::fake();` first, and `events.assert_dispatched::<PaymentUpdated>()` afterwards. Your listeners don't run while `events` exists.
 
+To test a login, set `FIB_SSO_CLIENT_ID` and `FIB_SSO_CLIENT_SECRET` in the same way, and fake its two calls. `with_cookies_from` keeps the visitor's session from one request to the next:
+
+```rust
+let _http = client::fake()
+    .prevent_stray_requests()
+    .with(
+        "/external/v1/sso",
+        json!({ "ssoAuthorizationCode": "E123ABC123AB" }),
+    )
+    .with(
+        "/external/v1/sso/*",
+        client::sequence()
+            .push(404)
+            .push(json!({ "name": "Test Person", "iban": "IQ23FIQB004073628710001" })),
+    );
+
+let started = app.post("/login/fib").await;
+started.assert_ok();
+let waiting = app.get("/login/fib/check").with_cookies_from(&started).await;
+waiting.assert_status(202);
+app.get("/login/fib/check")
+    .with_cookies_from(&waiting)
+    .await
+    .assert_status(204)
+    .assert_authenticated();
+app.assert_database_has("users", json!({ "iban": "IQ23FIQB004073628710001" }))
+    .await;
+```
+
 ## Develop with a tunnel
 
 FIB can't reach your own computer, so use a tunnel, such as ngrok or Cloudflare Tunnel, that gives it a public address. Put that address and the callback path in `.env`:
@@ -373,14 +493,15 @@ FIB gets the address when you create a payment, so a payment from before the cha
 ## Go live
 
 1. Get production credentials from FIB. The ones for the stage server are separate.
-2. On your server, set `FIB_CLIENT_ID` and `FIB_CLIENT_SECRET` to them, and `FIB_ENVIRONMENT` to `production`. Remove `FIB_BASE_URL` and `FIB_CALLBACK_URL` if you set them while developing, because they replace the production addresses too.
+2. On your server, set `FIB_CLIENT_ID` and `FIB_CLIENT_SECRET` to them, `FIB_SSO_CLIENT_ID` and `FIB_SSO_CLIENT_SECRET` to the ones for the login if you use it, and `FIB_ENVIRONMENT` to `production`. Remove `FIB_BASE_URL` and `FIB_CALLBACK_URL` if you set them while developing, because they replace the production addresses too.
 3. Set `APP_URL` to your application's public https address. The address for FIB's callbacks starts with it. In production, Laravel answers `400` to a request for any other host, except a subdomain of this one. If `FIB_CALLBACK_URL` has another host, [trust that host](https://laravel.com/rust/docs/middleware#trusting-hosts) too.
 4. Run `fib:check` on the server. It should show `Environment: production` and `Server: https://fib.prod.fib.iq`.
 
 ## How calls to FIB work
 
 - **Token.** The package gets FIB's token when it needs one, keeps it in memory, and replaces it 10 seconds before it ends. If FIB refuses a token, the package gets a new one and sends the call once more.
-- **Repeats.** Status checks and requests for a token are tried up to 3 times within 30 seconds when FIB doesn't answer, or answers `429` or 5xx. Every other call is sent once.
+- **Login.** The two login calls use their own credentials and no token. The package keeps the login's code out of debug logs and traces.
+- **Repeats.** Status checks and requests for a token or a login's details are tried up to 3 times within 30 seconds when FIB doesn't answer, or answers `429` or 5xx. Every other call is sent once.
 
 The package sends its calls with your application's HTTP client settings, such as a proxy, but it never follows a redirect.
 
@@ -418,6 +539,10 @@ FIB's public docs leave some things open. The package relies on these, and they 
 - **Refunds and categories.** FIB's own SDK has the refund call, but its public docs don't. The categories come only from unofficial packages.
 - **Amounts.** FIB's docs send the amount as text and its SDK sends a number. The package sends a number, and reads both.
 - **Callbacks.** FIB's docs don't say which answer it expects or how often it tries again. Unofficial packages say that it expects `202` and tries up to 5 times.
+- **Login.** The calls come from FIB's Node SDK. Its public docs don't have them.
+- **A login that isn't confirmed.** FIB doesn't say what it answers while the visitor hasn't confirmed, refuses or runs out of time. The package follows an unofficial one and takes `404`, `202` and an empty answer as "not confirmed yet", and also an answer without any details. A refused login therefore looks like one that still waits, until its time is over. If FIB sends no end time that can be read, `check_login` never says that the login expired.
+- **The person's details.** FIB doesn't say how it writes the date of birth, the phone number or the gender, or whether a customer's IBAN can change. An answer with details but no IBAN is a `FibError::InvalidAnswer`, because it could match the wrong user.
+- **`redirection_url`.** `start_login` returns it when FIB sends it, but FIB doesn't say what it's for.
 
 ## Contributing
 

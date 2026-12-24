@@ -10,7 +10,7 @@ use crate::FibError;
 /// The package's settings, read from the environment.
 ///
 /// An application can change them in `with_config`, through `config.section_mut::<FibConfig>()`.
-/// The debug output leaves out the client ID and the secret.
+/// The debug output leaves out the client IDs and the secrets.
 #[derive(Clone, Section)]
 #[non_exhaustive]
 pub struct FibConfig {
@@ -21,6 +21,13 @@ pub struct FibConfig {
     /// The client secret that belongs to the client ID.
     #[env("FIB_CLIENT_SECRET")]
     pub client_secret: Option<String>,
+    /// The client ID for Login with FIB, which has credentials of its own. Only the login calls need
+    /// it.
+    #[env("FIB_SSO_CLIENT_ID")]
+    pub sso_client_id: Option<String>,
+    /// The client secret that belongs to the client ID for Login with FIB.
+    #[env("FIB_SSO_CLIENT_SECRET")]
+    pub sso_client_secret: Option<String>,
     /// Which of FIB's servers to use.
     #[env("FIB_ENVIRONMENT", default = FibEnvironment::Stage)]
     pub environment: FibEnvironment,
@@ -57,15 +64,18 @@ impl FibConfig {
 
     /// The client ID and secret, or an error that names the variables without a value.
     pub(crate) fn credentials(&self) -> Result<(&str, &str), FibError> {
-        match (filled(&self.client_id), filled(&self.client_secret)) {
-            (Some(id), Some(secret)) => Ok((id, secret)),
-            (id, secret) => Err(FibError::MissingSettings {
-                variables: [("FIB_CLIENT_ID", id), ("FIB_CLIENT_SECRET", secret)]
-                    .into_iter()
-                    .filter_map(|(variable, value)| value.is_none().then_some(variable))
-                    .collect(),
-            }),
-        }
+        both(
+            ("FIB_CLIENT_ID", &self.client_id),
+            ("FIB_CLIENT_SECRET", &self.client_secret),
+        )
+    }
+
+    /// The same as [`credentials`](Self::credentials), for Login with FIB.
+    pub(crate) fn login_credentials(&self) -> Result<(&str, &str), FibError> {
+        both(
+            ("FIB_SSO_CLIENT_ID", &self.sso_client_id),
+            ("FIB_SSO_CLIENT_SECRET", &self.sso_client_secret),
+        )
     }
 
     pub(crate) fn has_valid_callback_path(&self) -> bool {
@@ -99,6 +109,22 @@ impl FibConfig {
         } else {
             Err(problems.join("\n"))
         }
+    }
+}
+
+/// The values of two settings, or an error that names the variables without one.
+fn both<'a>(
+    first: (&'static str, &'a Option<String>),
+    second: (&'static str, &'a Option<String>),
+) -> Result<(&'a str, &'a str), FibError> {
+    match (filled(first.1), filled(second.1)) {
+        (Some(id), Some(secret)) => Ok((id, secret)),
+        _ => Err(FibError::MissingSettings {
+            variables: [first, second]
+                .into_iter()
+                .filter_map(|(variable, value)| filled(value).is_none().then_some(variable))
+                .collect(),
+        }),
     }
 }
 
@@ -148,6 +174,8 @@ impl fmt::Debug for FibConfig {
         f.debug_struct("FibConfig")
             .field("client_id", &presence(&self.client_id))
             .field("client_secret", &presence(&self.client_secret))
+            .field("sso_client_id", &presence(&self.sso_client_id))
+            .field("sso_client_secret", &presence(&self.sso_client_secret))
             .field("environment", &self.environment)
             .field("server", &self.server())
             .field("callback_path", &self.callback_path)

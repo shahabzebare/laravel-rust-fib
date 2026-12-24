@@ -478,7 +478,8 @@ fn invalid(field: &'static str, problem: impl Into<String>) -> FibError {
     }
 }
 
-/// Whether this can be the ID of a payment. Every ID is checked before it goes into an address.
+/// Whether this can be the ID of a payment or the code of a login. Each of them is checked before it
+/// goes into an address.
 pub(crate) fn is_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
         && id
@@ -506,7 +507,7 @@ fn iso_duration(field: &'static str, duration: Option<ExactDuration>) -> Result<
 }
 
 /// Reads a field, or `None` when it's missing or odd, so that it doesn't spoil the rest of an answer.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(deserializer: D) -> Result<Option<T>, D::Error> {
+pub(crate) fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(deserializer: D) -> Result<Option<T>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
 
