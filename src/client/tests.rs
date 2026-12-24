@@ -7,12 +7,13 @@ use laravel::testing::prelude::*;
 use serde_json::Value;
 
 use super::*;
-use crate::{FibServiceProvider, NewPayment};
+use crate::{Currency, FibServiceProvider, NewPayment, NewPayout};
 
 const TOKEN_URL: &str = "https://fib-stage.fib.iq/auth/realms/fib-online-shop/protocol/openid-connect/token";
 const SECRET: &str = "s3cret-value";
 
 const PAYMENT: &str = "payment-1";
+const PAYOUT: &str = "payout-1";
 
 pub async fn check(fib: Inject<Fib>) -> laravel::Result<&'static str> {
     fib.check_payment(PAYMENT).await?;
@@ -95,7 +96,7 @@ async fn failed_write(app: &Application) -> FibError {
 }
 
 /// How every call that changes something fails.
-async fn failed_writes(app: &Application) -> [FibError; 3] {
+async fn failed_writes(app: &Application) -> [FibError; 5] {
     let fib = app.resolve::<Fib>().await;
 
     [
@@ -104,6 +105,12 @@ async fn failed_writes(app: &Application) -> [FibError; 3] {
             .expect_err("the create should fail"),
         fib.cancel_payment(PAYMENT).await.expect_err("the cancel should fail"),
         failed_write(app).await,
+        fib.create_payout(NewPayout::new(5000, Currency::Iqd, "IQ23FIQB004073628710001"))
+            .await
+            .expect_err("the create should fail"),
+        fib.authorize_payout(PAYOUT)
+            .await
+            .expect_err("the authorization should fail"),
     ]
 }
 
@@ -195,6 +202,15 @@ async fn a_read_is_tried_three_times_when_fib_is_unavailable(app: Application) {
 }
 
 #[laravel::test(app = create)]
+async fn a_payout_check_is_tried_three_times(app: Application) {
+    let http = fib().with("/protected/*", 503);
+    let error = app.resolve::<Fib>().await.check_payout(PAYOUT).await;
+
+    assert_eq!(status(&error.expect_err("the check should fail")), 503);
+    assert_eq!(sent_to(&http, "/protected/"), 3);
+}
+
+#[laravel::test(app = create)]
 async fn a_read_is_tried_once_when_fib_refuses_it(app: Application) {
     let http = fib().with("/protected/*", 404);
 
@@ -210,7 +226,7 @@ async fn a_write_goes_out_once_also_when_fib_fails_or_does_not_answer(app: Appli
         assert_eq!(status(&error), 500);
         assert!(error.is_result_unknown());
     }
-    assert_eq!(sent_to(&http, "/protected/"), 3);
+    assert_eq!(sent_to(&http, "/protected/"), 5);
     drop(http);
 
     let http = fib().with("/protected/*", failed_connection());
@@ -221,7 +237,7 @@ async fn a_write_goes_out_once_also_when_fib_fails_or_does_not_answer(app: Appli
         errors[0].to_string(),
         "no answer to the create payment request: the connection failed, so the result is unknown"
     );
-    assert_eq!(sent_to(&http, "/protected/"), 3);
+    assert_eq!(sent_to(&http, "/protected/"), 5);
 }
 
 #[laravel::test(app = with_retries)]
@@ -231,7 +247,7 @@ async fn a_write_goes_out_once_when_the_application_retries_every_request(app: A
     for error in failed_writes(&app).await {
         assert_eq!(status(&error), 503);
     }
-    assert_eq!(sent_to(&http, "/protected/"), 3);
+    assert_eq!(sent_to(&http, "/protected/"), 5);
 }
 
 #[laravel::test(app = create)]

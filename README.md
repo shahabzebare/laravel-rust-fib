@@ -3,13 +3,7 @@
 A package that connects [Laravel Rust](https://laravel.com/rust/docs) applications to the First Iraqi Bank (FIB) API. It's unofficial: FIB didn't make it and doesn't endorse it.
 
 > [!WARNING]
-> This package has no release yet, and it hasn't been tried with a real payment or login on FIB's stage server.
-
-## Planned
-
-| Version | What it adds |
-| --- | --- |
-| 0.3 | Payouts, marked experimental |
+> This package has no release yet, and it hasn't been tried with a real payment, login or payout on FIB's stage server.
 
 ## Install
 
@@ -248,7 +242,7 @@ A refund always returns the full amount. Success means that FIB accepted the req
 
 ## When the result is unknown
 
-The package sends each create, cancel and refund only once, because sending one again could do it twice. If FIB doesn't answer, or fails while it works on the call, nobody knows if it went through. `is_result_unknown()` is then true:
+The package sends each create, cancel, refund and authorize call only once, because sending one again could do it twice. If FIB doesn't answer, or fails while it works on the call, nobody knows if it went through. `is_result_unknown()` is then true:
 
 ```rust
 if let Err(error) = fib.refund_payment(&order.payment_id).await {
@@ -261,6 +255,11 @@ if let Err(error) = fib.refund_payment(&order.payment_id).await {
 ```
 
 After an unknown cancel or refund, check the status before you try again. After an unknown create, you can create a new payment, because the customer never saw the first one.
+
+Take the most care with [payouts](#send-a-payout):
+
+- **After an unknown authorize,** the money may be on its way. Ask `check_payout` for the status, and don't authorize again if it's `PayoutStatus::Authorized`. If it's still `PayoutStatus::Created`, FIB may not be done yet, so wait and check again before you decide.
+- **After an unknown create,** FIB may hold a payout whose ID you never got. As far as known, it sends no money, because nobody authorizes it. You can create a new one, and authorize only the ID you saved.
 
 ## When a callback doesn't come
 
@@ -396,6 +395,93 @@ The call that starts a login is sent only once. When `is_result_unknown()` is tr
 > [!NOTE]
 > This is the login in FIB's own Node SDK. FIB's website describes a different one, based on OpenID Connect, which this package doesn't support.
 
+## Send a payout
+
+> [!WARNING]
+> Payouts are experimental. FIB has no public docs for them, and its own SDK doesn't have them. The calls come from unofficial packages and haven't been tried with FIB, so they can change or fail. Ask FIB if your business has access to payouts, and test them on the stage server before you send real money.
+
+A payout sends money from your FIB account to an IBAN. It takes two steps: `create_payout` prepares it, and `authorize_payout` sends the money. They use the same credentials as payments. Save the payout's ID between the two:
+
+```rust
+// src/http/handlers/payouts.rs
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel_fib::{Currency, Fib, NewPayout};
+
+use crate::models::Payout;
+
+pub async fn store(fib: Inject<Fib>) -> laravel::Result<StatusCode> {
+    let payout = fib
+        .create_payout(
+            NewPayout::new(5000, Currency::Iqd, "IQ23FIQB004073628710001")
+                .description("Refund for order 1042"),
+        )
+        .await?;
+
+    create!(Payout {
+        payout_id: payout.id,
+        status: "created",
+    })
+    .await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn authorize(fib: Inject<Fib>, Params(id): Params<String>) -> laravel::Result<StatusCode> {
+    // Only one request can change the payout from created to authorizing.
+    let created = Payout::query()
+        .filter(Payout::payout_id.eq(&id))
+        .filter(Payout::status.eq("created"));
+    let changed = update!(created { status: "authorizing" }).await?;
+    if changed == 0 {
+        return Ok(StatusCode::CONFLICT);
+    }
+
+    fib.authorize_payout(&id).await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+```
+
+Let only people you trust reach these routes, for example with [authorization](https://laravel.com/rust/docs/authorization).
+
+> [!IMPORTANT]
+> `authorize_payout` moves real money, and FIB has no known call to undo it. Nobody knows what FIB does with a second authorization of the same payout, so make sure that your application sends only one, as the example does.
+
+`NewPayout::new` takes the three required values, and `description` is optional:
+
+| Value | Meaning |
+| --- | --- |
+| The amount | An integer or a [`laravel::numeric::Decimal`](https://laravel.com/rust/docs/database#decimals) above zero. Parse a decimal from text, such as `"12.50".parse()?`. A float doesn't compile |
+| The currency | `Currency::Iqd`, `Currency::Usd` or `Currency::Eur`. There's no default |
+| The IBAN | The account that receives the money. The package checks its form and its check digits, so a typing mistake is an error before anything is sent. It can't know whose account it is |
+| `description` | What the payout is for |
+
+### Check a payout
+
+FIB isn't known to send callbacks for payouts, so ask for the status:
+
+```rust
+use laravel_fib::PayoutStatus;
+
+let payout = fib.check_payout(&id).await?;
+
+if payout.status == PayoutStatus::Authorized {
+    // FIB accepted the authorization.
+}
+```
+
+| Status | Meaning |
+| --- | --- |
+| `Created` | Nobody has authorized the payout, or FIB hasn't handled the authorization yet |
+| `Authorized` | The payout is authorized. `authorized_at` says when |
+| `Failed` | The payout failed. `failed_at` says when, and `failure_reason` can say why |
+| `Other` | A status that this package doesn't know. It holds FIB's text |
+
+Never take an `Other` for a payout that succeeded.
+
+Everything except `id` and `status` is an `Option`, and is `None` when FIB's answer has no value that can be read. Turning a payout into JSON or passing it to a view leaves out the `iban` and the `failure_reason`, because they can hold personal data. Debug output hides those two and the `description`.
+
 ## Test your application
 
 Fake FIB with Laravel's own HTTP fake, so your tests never contact FIB. Set the `FIB_` variables for the test too, because an application reads your real `.env` in its tests:
@@ -480,6 +566,25 @@ app.assert_database_has("users", json!({ "iban": "IQ23FIQB004073628710001" }))
     .await;
 ```
 
+To test a payout, fake its three calls:
+
+```rust
+let http = client::fake()
+    .prevent_stray_requests()
+    .with(
+        "/openid-connect/token",
+        json!({ "access_token": "test", "expires_in": 60 }),
+    )
+    .with("/protected/v1/payouts", json!({ "payoutId": "payout-1" }))
+    .with("/protected/v1/payouts/payout-1/authorize", 200)
+    .with(
+        "/protected/v1/payouts/payout-1",
+        json!({ "status": "AUTHORIZED", "amount": { "amount": 5000, "currency": "IQD" } }),
+    );
+```
+
+Test an unknown result too: answer the authorize call with `503` instead of `200`, and check that your application doesn't send it again.
+
 ## Develop with a tunnel
 
 FIB can't reach your own computer, so use a tunnel, such as ngrok or Cloudflare Tunnel, that gives it a public address. Put that address and the callback path in `.env`:
@@ -495,13 +600,14 @@ FIB gets the address when you create a payment, so a payment from before the cha
 1. Get production credentials from FIB. The ones for the stage server are separate.
 2. On your server, set `FIB_CLIENT_ID` and `FIB_CLIENT_SECRET` to them, `FIB_SSO_CLIENT_ID` and `FIB_SSO_CLIENT_SECRET` to the ones for the login if you use it, and `FIB_ENVIRONMENT` to `production`. Remove `FIB_BASE_URL` and `FIB_CALLBACK_URL` if you set them while developing, because they replace the production addresses too.
 3. Set `APP_URL` to your application's public https address. The address for FIB's callbacks starts with it. In production, Laravel answers `400` to a request for any other host, except a subdomain of this one. If `FIB_CALLBACK_URL` has another host, [trust that host](https://laravel.com/rust/docs/middleware#trusting-hosts) too.
-4. Run `fib:check` on the server. It should show `Environment: production` and `Server: https://fib.prod.fib.iq`.
+4. If you send payouts, ask FIB if your production credentials allow them.
+5. Run `fib:check` on the server. It should show `Environment: production` and `Server: https://fib.prod.fib.iq`.
 
 ## How calls to FIB work
 
 - **Token.** The package gets FIB's token when it needs one, keeps it in memory, and replaces it 10 seconds before it ends. If FIB refuses a token, the package gets a new one and sends the call once more.
 - **Login.** The two login calls use their own credentials and no token. The package keeps the login's code out of debug logs and traces.
-- **Repeats.** Status checks and requests for a token or a login's details are tried up to 3 times within 30 seconds when FIB doesn't answer, or answers `429` or 5xx. Every other call is sent once.
+- **Repeats.** Status checks of payments and payouts, and requests for a token or a login's details, are tried up to 3 times within 30 seconds when FIB doesn't answer, or answers `429` or 5xx. Every other call is sent once.
 
 The package sends its calls with your application's HTTP client settings, such as a proxy, but it never follows a redirect.
 
@@ -512,7 +618,7 @@ Every error is a `FibError`:
 | Variant | When | Status in a handler |
 | --- | --- | --- |
 | `MissingSettings` | A credential isn't set. `variables` names it | 500 |
-| `InvalidInput` | The package refused a value, such as an amount of 0, and sent nothing. `field` names it | 422 |
+| `InvalidInput` | The package refused a value, such as an amount of 0 or a mistyped IBAN, and sent nothing. `field` names it | 422 |
 | `Api` | FIB answered with a failure. It holds the `status()`, FIB's `trace_id()` and the `details()` | 502 |
 | `NoAnswer` | No answer came. `reason` says why | 503 |
 | `InvalidAnswer` | FIB reported success, but the answer can't be read | 502 |
@@ -543,6 +649,11 @@ FIB's public docs leave some things open. The package relies on these, and they 
 - **A login that isn't confirmed.** FIB doesn't say what it answers while the visitor hasn't confirmed, refuses or runs out of time. The package follows an unofficial one and takes `404`, `202` and an empty answer as "not confirmed yet", and also an answer without any details. A refused login therefore looks like one that still waits, until its time is over. If FIB sends no end time that can be read, `check_login` never says that the login expired.
 - **The person's details.** FIB doesn't say how it writes the date of birth, the phone number or the gender, or whether a customer's IBAN can change. An answer with details but no IBAN is a `FibError::InvalidAnswer`, because it could match the wrong user.
 - **`redirection_url`.** `start_login` returns it when FIB sends it, but FIB doesn't say what it's for.
+- **Payouts.** Everything about them comes from three unofficial packages that agree on the calls: the addresses, the fields, the statuses and the currencies. FIB hasn't said how a business gets access.
+- **A payout's amount.** The package sends it as a number, such as `5000` or `12.5`, as the unofficial packages do. FIB could want text instead. It reads both.
+- **A payout's dates.** One unofficial package shows them as text and another as Unix seconds, so the package reads both.
+- **What `AUTHORIZED` means.** FIB doesn't say if the money has arrived by then, if an authorized payout can still fail, or what happens to a payout that's authorized twice or never.
+- **A payout's limits.** FIB doesn't publish any for the amount or the description, so the package passes on what FIB refuses.
 
 ## Contributing
 

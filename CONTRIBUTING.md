@@ -30,7 +30,7 @@ A change to what developers can do isn't complete without its documentation:
 
 The README's sections come in this order. Add the ones that are missing when their feature works:
 
-1. What the package is, and what's planned
+1. What the package is
 2. Install
 3. Settings
 4. Check your credentials
@@ -41,14 +41,15 @@ The README's sections come in this order. Add the ones that are missing when the
 9. When the result is unknown
 10. When a callback doesn't come
 11. Log in with FIB
-12. Test your application
-13. Develop with a tunnel
-14. Go live
-15. How calls to FIB work
-16. Errors
-17. Versions
-18. What FIB hasn't confirmed
-19. Contributing and license
+12. Send a payout
+13. Test your application
+14. Develop with a tunnel
+15. Go live
+16. How calls to FIB work
+17. Errors
+18. Versions
+19. What FIB hasn't confirmed
+20. Contributing and license
 
 Run every command and example before you add it.
 
