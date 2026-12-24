@@ -23,6 +23,16 @@ pub enum FibError {
         /// The environment variables without a value.
         variables: Vec<&'static str>,
     },
+    /// The package refused a value and sent nothing to FIB.
+    #[error("the {field} {problem}")]
+    #[status(422)]
+    #[non_exhaustive]
+    InvalidInput {
+        /// Names the value, such as `amount`.
+        field: &'static str,
+        /// What's wrong. It never quotes the value.
+        problem: String,
+    },
     /// FIB answered with a failure.
     #[error(transparent)]
     #[status(502)]
@@ -32,7 +42,7 @@ pub enum FibError {
     #[status(503)]
     #[non_exhaustive]
     NoAnswer {
-        /// The call that failed, such as `token`.
+        /// The call that failed, such as `create payment`.
         operation: &'static str,
         /// Why no answer came, such as `it timed out`.
         reason: &'static str,
@@ -40,34 +50,45 @@ pub enum FibError {
         result_unknown: bool,
     },
     /// FIB reported success with an answer that the package can't read.
-    #[error("FIB answered the {operation} request with status {} and a body that can't be read", status.as_u16())]
+    #[error("FIB answered the {operation} request with status {} and a body that can't be read{}", status.as_u16(), unknown_note(*result_unknown))]
     #[status(502)]
     #[non_exhaustive]
     InvalidAnswer {
-        /// The call that failed, such as `token`.
+        /// The call that failed, such as `create payment`.
         operation: &'static str,
         /// The status of FIB's answer.
         status: StatusCode,
+        /// Whether FIB may have done what the call asked.
+        result_unknown: bool,
     },
     /// The HTTP client didn't send the call. In a test, this mostly means that no fake answers it.
     #[error("the {operation} request wasn't sent, because it's invalid or, in a test, no fake answers it")]
     #[status(500)]
     #[non_exhaustive]
     NotSent {
-        /// The call that failed, such as `token`.
+        /// The call that failed, such as `create payment`.
         operation: &'static str,
     },
 }
 
 impl FibError {
     /// Whether FIB may or may not have done what the call asked, because it didn't answer or failed
-    /// halfway. Check the status before you send a cancel, a refund or an authorization again.
+    /// halfway. After a cancel or a refund, check the status before you send it again. After a create, a
+    /// new payment is safe, because the customer never saw the first one.
     #[must_use]
     pub fn is_result_unknown(&self) -> bool {
         match self {
             Self::Api(error) => error.result_unknown,
-            Self::NoAnswer { result_unknown, .. } => *result_unknown,
+            Self::NoAnswer { result_unknown, .. } | Self::InvalidAnswer { result_unknown, .. } => *result_unknown,
             _ => false,
+        }
+    }
+
+    pub(crate) fn invalid_answer(response: &Response, operation: &'static str, kind: Kind) -> Self {
+        Self::InvalidAnswer {
+            operation,
+            status: response.status(),
+            result_unknown: kind == Kind::Write,
         }
     }
 
@@ -172,7 +193,7 @@ impl ApiError {
         }
     }
 
-    /// The call that failed, such as `token`.
+    /// The call that failed, such as `create payment`.
     #[must_use]
     pub fn operation(&self) -> &'static str {
         self.operation

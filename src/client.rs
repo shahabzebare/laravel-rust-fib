@@ -25,6 +25,7 @@ const CALL_TIMEOUT: i64 = 30;
 /// It has no debug output, because it holds the credentials and the token.
 pub struct Fib {
     config: FibConfig,
+    callback_url: String,
     /// Sends the calls that are safe to repeat.
     reads: Client,
     /// Sends the calls that change something at FIB, once each.
@@ -53,19 +54,25 @@ pub(crate) struct Call<'a> {
 }
 
 impl Fib {
-    pub(crate) fn new(config: FibConfig, http: &Client) -> Self {
+    pub(crate) fn new(config: FibConfig, app_url: &str, http: &Client) -> Self {
         // Following a redirect could repeat a call, or send the credentials to another server...
         let reads = http
             .clone()
             .configure_transport(|transport| transport.redirect(redirect::Policy::none()).retry(retry::never()));
 
         Self {
+            callback_url: config.callback_address(app_url),
             config,
             // The application's own hooks may add retries, so this one runs after them...
             writes: reads.clone().before_sending(|request| request.retry(1, 0.seconds())),
             reads,
             tokens: TokenStore::default(),
         }
+    }
+
+    /// Where FIB sends its callbacks.
+    pub(crate) fn callback_url(&self) -> &str {
+        &self.callback_url
     }
 
     /// Asks FIB for a new token, to find out whether the credentials work. A token in memory says
@@ -77,7 +84,6 @@ impl Fib {
     /// Sends a call with a token and returns FIB's 2xx answer. When FIB refuses the token, it gets a
     /// new one and sends the call once more. That's safe for every call, because FIB didn't act on
     /// the first one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the payment calls use it"))]
     pub(crate) async fn send(&self, call: Call<'_>, body: Option<impl Serialize>) -> Result<Response, FibError> {
         let mut request = self.request(&call);
         if let Some(body) = body {
@@ -153,10 +159,7 @@ impl Fib {
             .json::<Answer>()
             .ok()
             .and_then(|answer| Token::new(answer.access_token, asked_at, answer.expires_in))
-            .ok_or(FibError::InvalidAnswer {
-                operation: call.operation,
-                status: response.status(),
-            })
+            .ok_or_else(|| FibError::invalid_answer(&response, call.operation, call.kind))
     }
 
     fn request(&self, call: &Call<'_>) -> PendingRequest {

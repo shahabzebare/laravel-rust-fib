@@ -4,50 +4,26 @@ use std::net::TcpListener;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::client::{HttpFake, Request, failed_connection, fake, response, sequence};
 use laravel::testing::prelude::*;
+use serde_json::Value;
 
 use super::*;
-use crate::FibServiceProvider;
+use crate::{FibServiceProvider, NewPayment};
 
 const TOKEN_URL: &str = "https://fib-stage.fib.iq/auth/realms/fib-online-shop/protocol/openid-connect/token";
 const SECRET: &str = "s3cret-value";
 
-/// Stands in for the calls that only read.
-fn read() -> Call<'static> {
-    Call {
-        operation: "read",
-        kind: Kind::Read,
-        method: Method::GET,
-        path: "/protected/v1/payments/1/status",
-        parameters: &[],
-    }
+const PAYMENT: &str = "payment-1";
+
+pub async fn check(fib: Inject<Fib>) -> laravel::Result<&'static str> {
+    fib.check_payment(PAYMENT).await?;
+
+    Ok("ok")
 }
 
-/// Stands in for the calls that change something.
-fn write() -> Call<'static> {
-    Call {
-        operation: "write",
-        kind: Kind::Write,
-        method: Method::POST,
-        path: "/protected/v1/payments",
-        parameters: &[],
-    }
-}
+pub async fn refund(fib: Inject<Fib>) -> laravel::Result<&'static str> {
+    fib.refund_payment(PAYMENT).await?;
 
-pub async fn read_status(fib: Inject<Fib>) -> laravel::Result<String> {
-    let call = Call {
-        path: "/protected/v1/payments/{id}/status",
-        parameters: &[("id", "a/b")],
-        ..read()
-    };
-    let response = fib.send(call, None::<()>).await?;
-
-    Ok(response.text().into_owned())
-}
-
-pub async fn send_write(fib: Inject<Fib>) -> laravel::Result<String> {
-    let response = fib.send(write(), Some(json!({ "a": 1 }))).await?;
-
-    Ok(response.text().into_owned())
+    Ok("ok")
 }
 
 fn configure() -> ApplicationBuilder {
@@ -59,8 +35,8 @@ fn configure() -> ApplicationBuilder {
         })
         .with_routing(|routing, _| {
             routing.api(|route| {
-                route.get("/read", read_status);
-                route.get("/write", send_write);
+                route.get("/check", check);
+                route.get("/refund", refund);
             });
         })
 }
@@ -96,13 +72,39 @@ fn sent_to(http: &HttpFake, part: &str) -> usize {
         .count()
 }
 
-async fn failure(app: &Application, call: Call<'_>) -> FibError {
+fn unpaid() -> Value {
+    json!({ "status": "UNPAID", "amount": { "amount": 5000, "currency": "IQD" } })
+}
+
+/// How a call that only reads fails.
+async fn failed_read(app: &Application) -> FibError {
+    app.resolve::<Fib>()
+        .await
+        .check_payment(PAYMENT)
+        .await
+        .expect_err("the check should fail")
+}
+
+/// How a call that changes something fails.
+async fn failed_write(app: &Application) -> FibError {
+    app.resolve::<Fib>()
+        .await
+        .refund_payment(PAYMENT)
+        .await
+        .expect_err("the refund should fail")
+}
+
+/// How every call that changes something fails.
+async fn failed_writes(app: &Application) -> [FibError; 3] {
     let fib = app.resolve::<Fib>().await;
 
-    fib.send(call, None::<()>)
-        .await
-        .map(drop)
-        .expect_err("the call should fail")
+    [
+        fib.create_payment(NewPayment::new(5000))
+            .await
+            .expect_err("the create should fail"),
+        fib.cancel_payment(PAYMENT).await.expect_err("the cancel should fail"),
+        failed_write(app).await,
+    ]
 }
 
 fn status(error: &FibError) -> u16 {
@@ -114,10 +116,10 @@ fn status(error: &FibError) -> u16 {
 
 #[laravel::test(app = create)]
 async fn a_token_is_requested_as_a_form_and_shared_by_every_call(app: Application) {
-    let http = fib().with("/protected/*", "ok");
+    let http = fib().with("/protected/*", unpaid());
 
-    app.get("/api/read").await.assert_ok().assert_see("ok");
-    app.get("/api/write").await.assert_ok();
+    app.get("/api/check").await.assert_ok().assert_see("ok");
+    app.get("/api/refund").await.assert_ok();
 
     assert_eq!(sent_to(&http, "/token"), 1);
     http.assert_sent(|request| {
@@ -127,23 +129,23 @@ async fn a_token_is_requested_as_a_form_and_shared_by_every_call(app: Applicatio
                 == format!("grant_type=client_credentials&client_id=shop&client_secret={SECRET}").as_bytes()
     });
     http.assert_sent(|request| {
-        request.url() == "https://fib-stage.fib.iq/protected/v1/payments/a%2Fb/status"
+        request.url() == "https://fib-stage.fib.iq/protected/v1/payments/payment-1/status"
             && request.has_header("authorization", "Bearer token-1")
     });
 }
 
 #[laravel::test(app = create)]
 async fn a_token_is_renewed_ten_seconds_before_it_ends(app: Application) {
-    let http = fib().with("/protected/*", "ok");
+    let http = fib().with("/protected/*", unpaid());
     app.freeze_time();
 
-    app.get("/api/read").await.assert_ok();
+    app.get("/api/check").await.assert_ok();
     app.travel(49.seconds());
-    app.get("/api/read").await.assert_ok();
+    app.get("/api/check").await.assert_ok();
     assert_eq!(sent_to(&http, "/token"), 1);
 
     app.travel(1.second());
-    app.get("/api/read").await.assert_ok();
+    app.get("/api/check").await.assert_ok();
     assert_eq!(sent_to(&http, "/token"), 2);
 }
 
@@ -157,7 +159,7 @@ async fn a_refused_token_is_replaced_and_the_call_goes_out_once_more(app: Applic
         }
     });
 
-    app.get("/api/write").await.assert_ok();
+    app.get("/api/refund").await.assert_ok();
 
     assert_eq!(sent_to(&http, "/token"), 2);
     assert_eq!(sent_to(&http, "/protected/"), 2);
@@ -167,7 +169,7 @@ async fn a_refused_token_is_replaced_and_the_call_goes_out_once_more(app: Applic
 async fn a_call_goes_out_only_once_more_after_a_refused_token(app: Application) {
     let http = fib().with("/protected/*", 401);
 
-    assert_eq!(status(&failure(&app, write()).await), 401);
+    assert_eq!(status(&failed_write(&app).await), 401);
     assert_eq!(sent_to(&http, "/protected/"), 2);
 }
 
@@ -176,14 +178,14 @@ async fn a_read_is_tried_three_times_when_fib_is_unavailable(app: Application) {
     for answer in [503, 500, 429] {
         let http = fib().with("/protected/*", answer);
 
-        assert_eq!(status(&failure(&app, read()).await), answer);
+        assert_eq!(status(&failed_read(&app).await), answer);
         assert_eq!(sent_to(&http, "/protected/"), 3);
     }
 
     let http = fib().with("/protected/*", failed_connection());
 
     assert!(matches!(
-        failure(&app, read()).await,
+        failed_read(&app).await,
         FibError::NoAnswer {
             result_unknown: false,
             ..
@@ -196,7 +198,7 @@ async fn a_read_is_tried_three_times_when_fib_is_unavailable(app: Application) {
 async fn a_read_is_tried_once_when_fib_refuses_it(app: Application) {
     let http = fib().with("/protected/*", 404);
 
-    assert_eq!(status(&failure(&app, read()).await), 404);
+    assert_eq!(status(&failed_read(&app).await), 404);
     assert_eq!(sent_to(&http, "/protected/"), 1);
 }
 
@@ -204,36 +206,39 @@ async fn a_read_is_tried_once_when_fib_refuses_it(app: Application) {
 async fn a_write_goes_out_once_also_when_fib_fails_or_does_not_answer(app: Application) {
     let http = fib().with("/protected/*", 500);
 
-    let error = failure(&app, write()).await;
-    assert_eq!(status(&error), 500);
-    assert!(error.is_result_unknown());
-    assert_eq!(sent_to(&http, "/protected/"), 1);
+    for error in failed_writes(&app).await {
+        assert_eq!(status(&error), 500);
+        assert!(error.is_result_unknown());
+    }
+    assert_eq!(sent_to(&http, "/protected/"), 3);
     drop(http);
 
     let http = fib().with("/protected/*", failed_connection());
+    let errors = failed_writes(&app).await;
 
-    let error = failure(&app, write()).await;
-    assert!(error.is_result_unknown());
+    assert!(errors.iter().all(FibError::is_result_unknown));
     assert_eq!(
-        error.to_string(),
-        "no answer to the write request: the connection failed, so the result is unknown"
+        errors[0].to_string(),
+        "no answer to the create payment request: the connection failed, so the result is unknown"
     );
-    assert_eq!(sent_to(&http, "/protected/"), 1);
+    assert_eq!(sent_to(&http, "/protected/"), 3);
 }
 
 #[laravel::test(app = with_retries)]
 async fn a_write_goes_out_once_when_the_application_retries_every_request(app: Application) {
     let http = fib().with("/protected/*", 503);
 
-    assert_eq!(status(&failure(&app, write()).await), 503);
-    assert_eq!(sent_to(&http, "/protected/"), 1);
+    for error in failed_writes(&app).await {
+        assert_eq!(status(&error), 503);
+    }
+    assert_eq!(sent_to(&http, "/protected/"), 3);
 }
 
 #[laravel::test(app = create)]
 async fn the_tries_before_a_refused_token_count(app: Application) {
     let http = fib().with("/protected/*", sequence().push(503).push(401).when_empty(503));
 
-    assert_eq!(status(&failure(&app, read()).await), 503);
+    assert_eq!(status(&failed_read(&app).await), 503);
     assert_eq!(sent_to(&http, "/protected/"), 3);
 }
 
@@ -259,7 +264,7 @@ async fn a_token_request_is_tried_three_times(app: Application) {
 async fn a_write_that_never_left_because_of_the_token_has_a_known_result(app: Application) {
     let http = fake().prevent_stray_requests().with(TOKEN_URL, failed_connection());
 
-    let error = failure(&app, write()).await;
+    let error = failed_write(&app).await;
     assert!(matches!(error, FibError::NoAnswer { operation: "token", .. }));
     assert!(!error.is_result_unknown());
     assert_eq!(sent_to(&http, "/protected/"), 0);
@@ -268,11 +273,11 @@ async fn a_write_that_never_left_because_of_the_token_has_a_known_result(app: Ap
 #[laravel::test(app = create)]
 async fn an_unreadable_token_and_an_unexpected_call_are_errors(app: Application) {
     let http = fake().prevent_stray_requests().with(TOKEN_URL, "<html>");
-    assert!(matches!(failure(&app, read()).await, FibError::InvalidAnswer { .. }));
+    assert!(matches!(failed_read(&app).await, FibError::InvalidAnswer { .. }));
     drop(http);
 
     let _http = fib();
-    assert!(matches!(failure(&app, read()).await, FibError::NotSent { .. }));
+    assert!(matches!(failed_read(&app).await, FibError::NotSent { .. }));
 }
 
 #[laravel::test(app = create)]
@@ -288,7 +293,7 @@ async fn a_refusal_shows_codes_but_no_personal_data(app: Application) {
         })),
     );
 
-    let error = failure(&app, write()).await;
+    let error = failed_write(&app).await;
     let shown = format!(
         "{error} {error:?} {:?} {:?}",
         laravel::Error::from(error.clone()),
@@ -297,7 +302,7 @@ async fn a_refusal_shows_codes_but_no_personal_data(app: Application) {
 
     assert_eq!(
         error.to_string(),
-        "FIB answered the write request with status 406 (LIMIT, trace ID abc-123)"
+        "FIB answered the refund payment request with status 406 (LIMIT, trace ID abc-123)"
     );
     for hidden in ["Sara", "IQ23", SECRET, "token-1"] {
         assert!(!shown.contains(hidden), "`{hidden}` is in: {shown}");

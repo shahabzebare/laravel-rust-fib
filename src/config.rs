@@ -47,6 +47,14 @@ impl FibConfig {
             .trim_end_matches('/')
     }
 
+    /// Where FIB sends its callbacks. It comes from the settings and never from a request, so that a
+    /// visitor's fake host can't redirect them.
+    pub(crate) fn callback_address(&self, app_url: &str) -> String {
+        self.callback_url
+            .clone()
+            .unwrap_or_else(|| format!("{}{}", app_url.trim_end_matches('/'), self.callback_path))
+    }
+
     /// The client ID and secret, or an error that names the variables without a value.
     pub(crate) fn credentials(&self) -> Result<(&str, &str), FibError> {
         match (filled(&self.client_id), filled(&self.client_secret)) {
