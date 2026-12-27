@@ -1,3 +1,4 @@
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -23,7 +24,7 @@ pub(crate) const CALL_TIMEOUT: i64 = 30;
 /// The FIB client. [`FibServiceProvider`](crate::FibServiceProvider) registers it, and handlers
 /// take it as `Inject<Fib>`.
 ///
-/// It has no debug output, because it holds the credentials and the token.
+/// Its debug output is only its name, because it holds the credentials and the token.
 pub struct Fib {
     config: FibConfig,
     callback_url: String,
@@ -32,6 +33,12 @@ pub struct Fib {
     /// Sends the calls that change something at FIB, once each.
     writes: Client,
     tokens: TokenStore,
+}
+
+impl fmt::Debug for Fib {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fib").finish_non_exhaustive()
+    }
 }
 
 /// Whether a call may be sent again when it fails.

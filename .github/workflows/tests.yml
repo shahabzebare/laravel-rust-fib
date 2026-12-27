@@ -16,13 +16,22 @@ env:
 
 jobs:
   tests:
-    name: tests (Rust ${{ matrix.rust }})
-    runs-on: ubuntu-latest
+    name: tests (${{ matrix.os }}, Rust ${{ matrix.rust }}, Laravel Rust ${{ matrix.laravel }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # The oldest supported version, as in Cargo.toml, and the newest.
         rust: ['1.99', stable]
+        os: [ubuntu-latest]
+        laravel: [newest]
+        include:
+          - { os: ubuntu-latest, rust: stable, laravel: '0.5.0' }
+          - { os: macos-latest, rust: stable, laravel: newest }
+          - { os: windows-latest, rust: stable, laravel: newest }
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -31,15 +40,13 @@ jobs:
           rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt,clippy
           rustup default ${{ matrix.rust }}
 
-      # The weekly run checks the package against the newest framework release.
-      # Cargo doesn't move from one 0.x version to the next by itself.
       - name: Use the newest framework release
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: |
-          version="$(cargo search laravel-rust --limit 1 | sed -n 's/^laravel-rust = "\([^"]*\)".*/\1/p')"
-          test -n "$version"
-          cargo add "laravel-rust@$version" --no-default-features
-          cargo update
+        if: matrix.laravel == 'newest'
+        run: cargo update
+
+      - name: Use the oldest supported framework release
+        if: matrix.laravel != 'newest'
+        run: cargo update -p laravel-rust --precise ${{ matrix.laravel }}
 
       - name: Check formatting
         run: cargo fmt --check

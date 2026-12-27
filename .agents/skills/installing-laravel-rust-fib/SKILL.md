@@ -11,7 +11,7 @@ description: Installs, configures, checks or updates laravel-rust-fib, the unoff
 
 - **Never ask for the FIB credentials.** Don't ask the developer to paste a client ID or secret in the chat, and don't write one into a file, a command or a test. The developer types them into `.env`. If they paste one anyway, don't repeat it, and suggest that they ask FIB for a new secret.
 - **Don't print `.env`.** Check whether a variable exists with the commands below, which never show a value.
-- **Use only what the installed version has.** Its README lists that. Don't guess a method, a setting or a FIB endpoint.
+- **Use only what the installed version has.** Its README and `docs` folder describe that. Don't guess a method, a setting or a FIB endpoint.
 - **Stay on the stage server.** Set `FIB_ENVIRONMENT=production` only when the developer asks for it.
 
 ## 1. Check the application
@@ -23,8 +23,8 @@ grep -n "laravel-fib\|laravel_fib" Cargo.toml src/app.rs
 ```
 
 - Rust must be 1.99 or newer.
-- `laravel-rust` must be 0.5.x. If it isn't listed, this isn't a Laravel Rust application, so stop and tell the developer. The package doesn't work with Laravel for PHP.
-- If `laravel-rust` is another version, stop and ask the developer first. Cargo treats 0.4 and 0.5 as different crates, so the package wouldn't fit the application. The `upgrading-laravel-rust` skill upgrades the framework.
+- `laravel-rust` must be 0.5 or newer. If it isn't listed, this isn't a Laravel Rust application, so stop and tell the developer. The package doesn't work with Laravel for PHP.
+- If `laravel-rust` is older than 0.5, stop and ask the developer first. The package wouldn't fit the application. The `upgrading-laravel-rust` skill upgrades the framework.
 - If the last command finds the package in both files, it's already installed. Go to step 4.
 
 ## 2. Add the package
@@ -34,6 +34,18 @@ cargo add laravel-fib --git https://github.com/shahabzebare/laravel-rust-fib
 ```
 
 The package isn't on crates.io yet, so `cargo add laravel-fib` without `--git` fails. The crate is `laravel-fib`, and code imports it as `laravel_fib`.
+
+Check that the application still has one version of the framework:
+
+```shell
+cargo tree -i laravel-rust --depth 1
+```
+
+If this says that `laravel-rust` is ambiguous, Cargo picked a newer framework for the package than the application uses. Run the `cargo update` command below with the two versions that the message lists, the newer one first:
+
+```shell
+cargo update -p laravel-rust@NEWER --precise APPLICATIONS
+```
 
 ## 3. Register it
 
@@ -67,7 +79,7 @@ Then make sure that Git ignores `.env`. This must print `.env`:
 git check-ignore .env
 ```
 
-Those two are the only settings that payments need. The others have defaults, and the README's Settings section lists them. Add one only when the developer needs it.
+Those two are the only settings that payments need. The others have defaults, and the package's `docs/installation-and-setup.md` lists them. Add one only when the developer needs it.
 
 If the developer wants visitors to log in with FIB, add empty entries for `FIB_SSO_CLIENT_ID` and `FIB_SSO_CLIENT_SECRET` in the same way. FIB gives separate credentials for that, and the developer types them in too. `fib:check` doesn't check them.
 
@@ -110,13 +122,13 @@ Don't call the setup finished until `fib:check` says that FIB accepted the crede
 
 ## Using the package
 
-Before you write code that uses the package, read the README that belongs to the installed version. This prints its directory:
+Before you write code that uses the package, read the README and the page of the `docs` folder that covers your task, from the installed version. This prints its directory:
 
 ```shell
 cargo metadata --format-version 1 | node -e 'const m = JSON.parse(require("fs").readFileSync(0)); console.log(require("path").dirname(m.packages.find(p => p.name === "laravel-fib").manifest_path))'
 ```
 
-If the README doesn't describe a feature, the installed version doesn't have it. Tell the developer that, and don't call FIB's API directly to fill the gap.
+If they don't describe a feature, the installed version doesn't have it. Tell the developer that, and don't call FIB's API directly to fill the gap.
 
 ## Updating
 

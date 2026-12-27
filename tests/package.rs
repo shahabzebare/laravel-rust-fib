@@ -41,6 +41,15 @@ async fn code_outside_a_handler_reaches_the_package(_app: Application) -> larave
     Ok(())
 }
 
+#[laravel::test(app = create)]
+async fn debug_output_shows_nothing_that_the_client_holds(_app: Application) -> laravel::Result<()> {
+    let fib = laravel::resolve::<Fib>().await?;
+
+    assert_eq!(format!("{:?}", *fib), "Fib { .. }");
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_handler_cannot_reach_the_package_when_it_is_not_installed() {
     configure().create().get("/host").await.assert_status(500);
