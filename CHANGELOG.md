@@ -22,4 +22,7 @@ This file lists every notable change to this package. The format follows [Keep a
 - Payments: `create_payment`, `check_payment`, `cancel_payment` and `refund_payment`. Only status checks are repeated, and `FibError::is_result_unknown` says when FIB may have acted on a call that failed.
 - The callback route, which checks each callback with FIB and sends the `PaymentUpdated` event with FIB's answer.
 - `sync_payment`, which checks a payment and sends the same event, for when a callback comes late or never.
+- Laravel Rust 0.6 and 0.7 work as well as 0.5.
+- `Fib` has a debug output, which shows only its name.
+- Guides in the `docs` folder, a shorter README, and a security policy.
 - The `installing-laravel-rust-fib` skill, which a coding agent follows to install the package in an application.

@@ -6,6 +6,7 @@ use laravel::http::client::Client;
 use crate::{Fib, FibConfig, callback};
 
 /// Installs the package in an application. Add it in `with_providers`.
+#[derive(Debug)]
 pub struct FibServiceProvider;
 
 impl ServiceProvider for FibServiceProvider {

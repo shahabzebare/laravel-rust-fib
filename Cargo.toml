@@ -9,12 +9,12 @@ license = "MIT"
 readme = "README.md"
 keywords = ["laravel", "fib", "payments", "iraq"]
 categories = ["api-bindings", "web-programming"]
-include = ["src/**", ".agents/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE.md"]
+include = ["src/**", "docs/**", ".agents/**", "Cargo.toml", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE.md"]
 # Remove this line for the first release.
 publish = false
 
 [dependencies]
-laravel-rust = { version = "0.5", default-features = false }
+laravel-rust = { version = ">=0.5.0, <1.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
@@ -26,5 +26,6 @@ tracing = { version = "0.1", default-features = false }
 tracing-subscriber = "0.3"
 
 [lints.rust]
+missing_debug_implementations = "warn"
 missing_docs = "warn"
 unsafe_code = "forbid"
